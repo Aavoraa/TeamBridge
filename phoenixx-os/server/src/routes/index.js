@@ -33,6 +33,7 @@ import { usersRouter } from './users.routes.js';
 import { publicJoinRouter, joinAdminRouter } from './join.routes.js';
 import { calendarRouter } from './calendar.routes.js';
 import { billingRouter } from './billing.routes.js';
+import { razorpayWebhook } from './billingWebhook.js';
 import { adminRouter } from './admin.routes.js';
 import { syncRouter, fileRouter } from './sync.routes.js';
 import { assistantRouter } from './assistant.routes.js';
@@ -105,6 +106,9 @@ api.post('/livekit/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (
   }
   return ok(res, await applyWebhook(event));
 });
+
+// Razorpay signs each call; see routes/billingWebhook.js.
+api.post('/billing/webhook', razorpayWebhook);
 
 api.use('/auth', authRouter);
 

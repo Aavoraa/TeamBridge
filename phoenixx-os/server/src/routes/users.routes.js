@@ -232,7 +232,7 @@ router.post('/', requires('users', 'create'), async (req, res) => {
     [tenantId],
   ))?.n || 0);
   const bandMax = req.subscription?.band_max_users;
-  if (bandMax && body.role !== 'client' && seatCount >= bandMax && req.query.allow_addon !== 'true') {
+  if (bandMax && body.role !== 'client' && seatCount >= bandMax && (req.query.allow_addon !== 'true' || req.subscription.gateway === 'razorpay')) {
     throw badRequest(
       `The ${req.subscription.plan_name} plan covers up to ${bandMax} users and you have ${seatCount}. Upgrade, or re-send with ?allow_addon=true to add a per-user add-on seat.`,
     );
@@ -370,7 +370,7 @@ router.post('/bulk-invite', requires('users', 'create'), async (req, res) => {
     [tenantId],
   ))?.n || 0);
   const bandMax = req.subscription?.band_max_users;
-  if (bandMax && accepted.length && seatCount + accepted.length > bandMax && req.query.allow_addon !== 'true') {
+  if (bandMax && accepted.length && seatCount + accepted.length > bandMax && (req.query.allow_addon !== 'true' || req.subscription.gateway === 'razorpay')) {
     throw badRequest(
       `The ${req.subscription.plan_name} plan covers up to ${bandMax} users and you have ${seatCount}; this would add ${accepted.length}. Upgrade, or re-send with ?allow_addon=true to add per-user add-on seats.`,
     );
@@ -435,6 +435,18 @@ router.patch('/:id', requires('users', 'edit'), async (req, res) => {
     if (owners <= 1) throw badRequest('A workspace must always have at least one owner');
   }
   if (body.manager_id === req.params.id) throw badRequest('Someone cannot report to themselves');
+
+  // Switching a disabled account back on takes a paid seat like any new one.
+  const counted = (u) => u.role !== 'client' && u.status !== 'disabled';
+  if (!counted(before) && counted({ ...before, ...body }) && req.subscription?.gateway === 'razorpay') {
+    const used = Number((await get(
+      "SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND deleted_at IS NULL AND role != 'client' AND status != 'disabled'",
+      [tenantId],
+    ))?.n || 0);
+    if (used >= req.subscription.band_max_users) {
+      throw badRequest(`All ${req.subscription.band_max_users} paid seats are in use. Add seats on the Billing page first.`);
+    }
+  }
 
   const after = await r.update(req.params.id, { ...body, updated_at: nowIso() });
   await audit(req, { entity: 'user', entityId: after.id, action: 'update', before, after });

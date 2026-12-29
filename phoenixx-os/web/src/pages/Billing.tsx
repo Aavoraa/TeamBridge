@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  CreditCard, Check, Zap, Users2, HardDrive, MessageSquare, AlertTriangle, Package,
+  CreditCard, Check, Zap, Users2, HardDrive, MessageSquare, AlertTriangle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { openCheckout } from '../lib/razorpay';
 import { useAuth } from '../lib/auth';
 import { money, date, relative, percent, titleCase } from '../lib/format';
 import {
@@ -23,9 +25,9 @@ export default function Billing() {
   const toast = useToast();
   const { can, refresh } = useAuth();
   const [changing, setChanging] = useState<any>(null);
+  const [query, setQuery] = useSearchParams();
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [addonOpen, setAddonOpen] = useState(false);
-  const [cycle, setCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [cycle, setCycle] = useState<'monthly' | 'yearly'>(query.get('billing') === 'yearly' ? 'yearly' : 'monthly');
 
   const sub = useQuery({
     queryKey: ['subscription'],
@@ -61,6 +63,15 @@ export default function Billing() {
   const s = sub.data;
   const usage = s.usage;
   const trialDays = s.trial_days_left;
+  const canEdit = can('billing', 'edit');
+  const seatsNow = Math.max(s.min_seats, usage.users, s.gateway === 'razorpay' ? Number(s.seats) : 0);
+  // Arriving from the website's "Subscribe" button: open that plan's payment summary.
+  const asked = query.get('intent') === 'subscribe' && canEdit
+    ? plans.data?.find((p: any) => p.code === query.get('plan')) : null;
+  const active = changing || (asked && {
+    plan: asked, cycle, seats: Math.max(seatsNow, Math.min(100000, Math.floor(Number(query.get('employees')) || 0))),
+  });
+  const closeChange = () => { setChanging(null); if (asked) setQuery({}, { replace: true }); };
 
   return (
     <>
@@ -69,14 +80,13 @@ export default function Billing() {
         subtitle={`${s.plan_name} · billed ${s.billing_cycle}`}
         actions={
           <>
-            {s.cancelled_at ? (
+            {s.cancelled_at && s.status !== 'cancelled' && s.gateway !== 'razorpay' ? (
               <Button variant="primary" loading={reactivate.isPending} onClick={() => reactivate.mutate()}>
                 Reactivate
               </Button>
-            ) : can('billing', 'edit') && (
+            ) : canEdit && (
               <>
-                <Button icon={<Package size={15} />} onClick={() => setAddonOpen(true)}>Buy add-ons</Button>
-                <Button variant="ghost" onClick={() => setCancelOpen(true)}>Cancel plan</Button>
+                {(!s.cancelled_at || s.scheduled) && <Button variant="ghost" onClick={() => setCancelOpen(true)}>Cancel plan</Button>}
               </>
             )}
           </>
@@ -92,7 +102,9 @@ export default function Billing() {
                 Trial ends {relative(s.trial_ends_at)}{trialDays != null && ` · ${trialDays} day${trialDays === 1 ? '' : 's'} left`}
               </p>
               <p className="text-[12.5px] text-subtle">
-                No card on file. Pick a plan below to keep everything running when the trial ends.
+                {s.gateway_ref
+                  ? 'Payment is set up. The first charge is taken when the trial ends.'
+                  : 'No payment set up. Pick a plan below to keep everything running when the trial ends.'}
               </p>
             </div>
           </div>
@@ -114,6 +126,15 @@ export default function Billing() {
         </Card>
       )}
 
+      {s.scheduled && (
+        <Card className="mb-5 border-l-4 border-l-[var(--brand)]">
+          <p className="px-4 py-3 text-[13.5px] text-ink">
+            {s.scheduled.plan_name} for {s.scheduled.seats} employees, billed {s.scheduled.billing_cycle}, is
+            authorised and starts when the current paid period ends.
+          </p>
+        </Card>
+      )}
+
       {/* ------------------------------------------------------------ usage */}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4 mb-5">
         <UsageStat label="Users" icon={<Users2 size={15} />}
@@ -125,19 +146,6 @@ export default function Billing() {
         <UsageStat label="WhatsApp credits" icon={<MessageSquare size={15} />}
           used={usage.whatsapp_sent} limit={usage.whatsapp_credits} unit="" />
       </div>
-
-      {s.addon_seats > 0 && (
-        <Card className="mb-5">
-          <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <Users2 size={15} className="text-[var(--accent)] shrink-0" />
-            <p className="text-[13.5px] text-ink">
-              <strong>{s.addon_seats}</strong> user{s.addon_seats === 1 ? '' : 's'} beyond your plan band —
-              billed as add-on seats at {money(s.addon_user_monthly_minor)} each per month.
-            </p>
-            <span className="ml-auto tabular font-semibold text-ink">{money(s.addon_monthly_minor)}/mo</span>
-          </div>
-        </Card>
-      )}
 
       {/* ------------------------------------------------------------ plans */}
       <div className="flex items-center justify-between gap-3 mb-3">
@@ -156,9 +164,9 @@ export default function Billing() {
 
       <div className="grid gap-4 md:grid-cols-3 mb-5">
         {plans.data?.map((p: any) => {
-          const current = p.code === s.plan_code;
+          const paying = s.gateway === 'razorpay' && !s.cancelled_at && s.status !== 'cancelled';
+          const current = paying && p.code === s.plan_code && cycle === s.billing_cycle;
           const price = cycle === 'yearly' ? p.price_yearly_minor : p.price_monthly_minor;
-          const tooSmall = usage.users > p.band_max_users;
           return (
             <Card key={p.code} className={cx('flex flex-col', current && 'ring-1 ring-[var(--brand)] border-[var(--brand)]')}>
               <div className="p-4 border-b border-line">
@@ -168,11 +176,10 @@ export default function Billing() {
                 </div>
                 <p className="mt-2">
                   <span className="text-[26px] font-semibold text-ink tabular">{money(price)}</span>
-                  <span className="text-[13px] text-subtle">/{cycle === 'yearly' ? 'year' : 'month'}</span>
+                  <span className="text-[13px] text-subtle"> per employee/{cycle === 'yearly' ? 'year' : 'month'}</span>
                 </p>
                 <p className="mt-0.5 text-[12.5px] text-subtle">
-                  {p.band_min_users === 1 ? `Up to ${p.band_max_users}` : `${p.band_min_users}–${p.band_max_users}`} users ·
-                  unlimited within the band
+                  From {s.min_seats} employees
                 </p>
                 <p className="text-[12px] text-subtle">Plus 18% GST</p>
               </div>
@@ -187,14 +194,12 @@ export default function Billing() {
               </ul>
 
               <div className="p-4 pt-0">
-                {current ? (
-                  <Button className="w-full justify-center" disabled>Current plan</Button>
-                ) : can('billing', 'edit') ? (
-                  <Button variant={tooSmall ? 'secondary' : 'primary'} className="w-full justify-center"
-                    disabled={tooSmall} onClick={() => setChanging({ plan: p, cycle })}>
-                    {tooSmall ? `Needs ≥ ${usage.users} user seats` : `Switch to ${p.name}`}
+                {canEdit && (
+                  <Button variant={current ? 'secondary' : 'primary'} className="w-full justify-center"
+                    onClick={() => setChanging({ plan: p, cycle, seats: seatsNow })}>
+                    {current ? `Change seats (${s.seats})` : paying ? `Switch to ${p.name}` : `Subscribe to ${p.name}`}
                   </Button>
-                ) : null}
+                )}
               </div>
             </Card>
           );
@@ -233,8 +238,7 @@ export default function Billing() {
         )}
       </Card>
 
-      {changing && <ChangePlanModal change={changing} onClose={() => setChanging(null)} />}
-      {addonOpen && <AddonModal onClose={() => setAddonOpen(false)} />}
+      {active && <ChangePlanModal change={active} live={s.gateway === 'razorpay' && !s.cancelled_at && s.status !== 'cancelled'} minSeats={Math.max(s.min_seats, usage.users)} onClose={closeChange} />}
 
       <ConfirmDialog open={cancelOpen} onClose={() => setCancelOpen(false)}
         onConfirm={() => cancel.mutate()} loading={cancel.isPending} danger confirmLabel="Cancel plan"
@@ -282,34 +286,43 @@ const PlanFeature = ({ ok, children }: { ok?: boolean; children: React.ReactNode
 );
 
 /* -------------------------------------------------------------- change plan */
-function ChangePlanModal({ change, onClose }: { change: any; onClose: () => void }) {
+function ChangePlanModal({ change, minSeats, live, onClose }: { change: any; minSeats: number; live: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { refresh } = useAuth();
-  const [coupon, setCoupon] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState('');
+  const [seatsRaw, setSeatsRaw] = useState(String(change.seats));
+  const seats = Math.floor(Number(seatsRaw));
+  const validSeats = seats >= minSeats && seats <= 100000;
+  const order = { plan_code: change.plan.code, billing_cycle: change.cycle, seats };
 
   const quote = useQuery({
-    queryKey: ['plan-quote', change.plan.code, change.cycle, appliedCoupon],
-    queryFn: () => api.post('/billing/subscription/quote', {
-      plan_code: change.plan.code,
-      billing_cycle: change.cycle,
-      ...(appliedCoupon ? { coupon_code: appliedCoupon } : {}),
-    }).then((r) => r.data),
+    queryKey: ['plan-quote', change.plan.code, change.cycle, seats],
+    queryFn: () => api.post('/billing/subscription/quote', order).then((r) => r.data),
+    enabled: validSeats,
   });
 
   const apply = useMutation({
-    mutationFn: () => api.post('/billing/subscription/change', {
-      plan_code: change.plan.code,
-      billing_cycle: change.cycle,
-      ...(appliedCoupon ? { coupon_code: appliedCoupon } : {}),
-    }, { idempotencyKey: `plan-${change.plan.code}-${change.cycle}-${Date.now()}` }),
-    onSuccess: async (res: any) => {
-      if (res.data.status === 'awaiting_payment') {
-        toast.info('Plan updated. Complete the payment to activate it.', 'Awaiting payment');
-      } else {
-        toast.success('Plan activated.');
+    mutationFn: async () => {
+      const res: any = await api.post('/billing/subscription/change', order,
+        { idempotencyKey: `plan-${change.plan.code}-${change.cycle}-${seats}-${Date.now()}` });
+      if (res.data.status !== 'awaiting_payment') return 'updated';
+      const signed = await openCheckout({
+        key: res.data.checkout.key_id,
+        subscription_id: res.data.checkout.subscription_id,
+        description: `${change.plan.name} · ${seats} employees · ${change.cycle}`,
+      });
+      if (!signed) return 'closed';
+      let sub: any = (await api.post('/billing/subscription/verify', signed)).data;
+      // Razorpay can take a few seconds to confirm; wait so nobody pays twice.
+      for (let i = 0; i < 5 && sub.gateway_ref !== signed.razorpay_subscription_id; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        sub = (await api.post('/billing/subscription/verify', signed)).data;
       }
+      return 'paid';
+    },
+    onSuccess: async (outcome) => {
+      if (outcome === 'closed') return void toast.info('Payment was not completed. Nothing has changed.', 'Not subscribed');
+      toast.success(outcome === 'paid' ? 'Payment set up. Your plan updates as soon as Razorpay confirms it.' : 'Subscription updated.');
       qc.invalidateQueries({ queryKey: ['subscription'] });
       await refresh();
       onClose();
@@ -317,52 +330,48 @@ function ChangePlanModal({ change, onClose }: { change: any; onClose: () => void
     onError: (e: any) => toast.error(e.message),
   });
 
-  const q = quote.data;
+  const q = validSeats ? quote.data : undefined;
+  const per = change.cycle === 'yearly' ? 'year' : 'month';
 
   return (
-    <Modal open onClose={onClose} title={`Switch to ${change.plan.name}`}
-      subtitle={`Billed ${change.cycle} · unused time on your current plan is credited`}
+    <Modal open onClose={onClose} title={`${change.plan.name} plan`} subtitle={`Billed ${change.cycle}, renews automatically`}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" loading={apply.isPending} disabled={!q}
             onClick={() => apply.mutate()}>
-            {q ? `Pay ${money(q.total_minor)}` : 'Loading…'}
+            {live ? 'Apply change now' : 'Continue to payment'}
           </Button>
         </>
       }>
       <div className="space-y-4">
-        {quote.isLoading || !q ? <Skeleton className="h-40" /> : (
+        <Field label="Employees" hint={`At least ${minSeats}`} className="max-w-[180px]">
+          <Input type="number" min={minSeats} max={100000} value={seatsRaw} onChange={(e) => setSeatsRaw(e.target.value)} />
+        </Field>
+
+        {quote.error && <p className="text-[13px] text-[var(--negative)]">{(quote.error as Error).message}</p>}
+
+        {q && (
           <dl className="rounded-lg border border-line p-3.5 space-y-2 text-[13px]">
-            <QuoteRow label={`${change.plan.name} · ${change.cycle}`} value={money(q.base_minor)} />
-            {q.addon_seats > 0 && (
-              <QuoteRow label={`${q.addon_seats} add-on seat${q.addon_seats === 1 ? '' : 's'}`} value={money(q.addon_minor)} />
-            )}
-            {q.proration_credit_minor > 0 && (
-              <QuoteRow label="Credit for unused time" value={`− ${money(q.proration_credit_minor)}`} tone="positive" />
-            )}
-            {q.coupon && (
-              <QuoteRow label={`Coupon ${q.coupon.code}`} value={`− ${money(q.coupon.discount_minor)}`} tone="positive" />
-            )}
+            <QuoteRow label={`${q.seats} × ${money(q.unit_minor)}`} value={money(q.taxable_minor)} />
             <QuoteRow label="GST @ 18%" value={money(q.gst_minor)} />
             <div className="flex items-baseline justify-between border-t border-line pt-2 mt-2">
-              <dt className="font-semibold text-ink">Due now</dt>
+              <dt className="font-semibold text-ink">Every {per}</dt>
               <dd className="text-[19px] font-semibold text-ink tabular">{money(q.total_minor)}</dd>
             </div>
           </dl>
         )}
 
-        <Field label="Coupon code" hint="Launch offers and partner codes">
-          <div className="flex gap-2">
-            <Input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())}
-              placeholder="LAUNCH3" className="mono" />
-            <Button onClick={() => setAppliedCoupon(coupon.trim())} disabled={!coupon.trim()}>Apply</Button>
-          </div>
-        </Field>
+        {live && (
+          <p className="text-[12.5px] text-muted leading-relaxed">
+            This changes your existing subscription straight away, without opening the payment window.
+            Razorpay may charge or adjust the current period on your saved payment method.
+          </p>
+        )}
 
         <p className="text-[12.5px] text-subtle leading-relaxed">
-          Payment is taken through Razorpay for INR (UPI, cards, netbanking) and Stripe for other
-          currencies. A GST invoice for the subscription is raised automatically.
+          Payment is set up in Razorpay’s window. During a free trial the first charge waits until the
+          trial ends. UPI and bank mandates cannot be edited later: cancel and subscribe again instead.
         </p>
       </div>
     </Modal>
@@ -375,77 +384,6 @@ const QuoteRow = ({ label, value, tone }: { label: string; value: string; tone?:
     <dd className={cx('tabular', tone === 'positive' ? 'text-[var(--positive)]' : 'text-ink')}>{value}</dd>
   </div>
 );
-
-/* -------------------------------------------------------------- add-ons */
-function AddonModal({ onClose }: { onClose: () => void }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [addon, setAddon] = useState('whatsapp_pack');
-  const [quantity, setQuantity] = useState('1');
-
-  const CATALOGUE = [
-    { id: 'whatsapp_pack', label: '1,000 WhatsApp message credits', price: 80_000, icon: MessageSquare },
-    { id: 'storage_pack', label: '50 GB extra storage', price: 50_000, icon: HardDrive },
-    { id: 'implementation', label: 'Implementation & configuration service', price: 2_500_000, icon: Package },
-  ];
-
-  const buy = useMutation({
-    mutationFn: () => api.post('/billing/addons', { addon, quantity: Number(quantity) },
-      { idempotencyKey: `addon-${addon}-${quantity}-${Date.now()}` }),
-    onSuccess: (res: any) => {
-      toast.success(`Add-on invoiced: ${money(res.data.total_minor)} including GST.`);
-      qc.invalidateQueries({ queryKey: ['subscription'] });
-      onClose();
-    },
-    onError: (e: any) => toast.error(e.message),
-  });
-
-  const selected = CATALOGUE.find((c) => c.id === addon)!;
-  const taxable = selected.price * Number(quantity || 1);
-  const gst = Math.round(taxable * 0.18);
-
-  return (
-    <Modal open onClose={onClose} title="Buy add-ons"
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={buy.isPending} onClick={() => buy.mutate()}>
-            Buy · {money(taxable + gst)}
-          </Button>
-        </>
-      }>
-      <div className="space-y-4">
-        <div className="space-y-2">
-          {CATALOGUE.map((c) => (
-            <button key={c.id} type="button" onClick={() => setAddon(c.id)}
-              className={cx('w-full flex items-center gap-3 rounded-lg border p-3 text-left transition-colors duration-150 cursor-pointer',
-                addon === c.id ? 'border-[var(--brand)] bg-brand-soft ring-1 ring-[var(--brand)]'
-                  : 'border-line hover:border-line-strong')}>
-              <c.icon size={18} className={addon === c.id ? 'text-[var(--brand)]' : 'text-subtle'} />
-              <span className="flex-1 min-w-0">
-                <span className="block text-[13.5px] font-medium text-ink">{c.label}</span>
-              </span>
-              <span className="tabular font-semibold text-ink shrink-0">{money(c.price)}</span>
-            </button>
-          ))}
-        </div>
-
-        <Field label="Quantity" className="max-w-[140px]">
-          <Input type="number" min={1} max={100} value={quantity} onChange={(e) => setQuantity(e.target.value)} />
-        </Field>
-
-        <dl className="rounded-lg bg-sunken p-3 space-y-1.5 text-[13px]">
-          <QuoteRow label="Subtotal" value={money(taxable)} />
-          <QuoteRow label="GST @ 18%" value={money(gst)} />
-          <div className="flex items-baseline justify-between border-t border-line pt-1.5 mt-1.5">
-            <dt className="font-semibold text-ink">Total</dt>
-            <dd className="font-semibold text-ink tabular">{money(taxable + gst)}</dd>
-          </div>
-        </dl>
-      </div>
-    </Modal>
-  );
-}
 
 function BillingSkeleton() {
   return (

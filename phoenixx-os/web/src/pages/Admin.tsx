@@ -405,8 +405,8 @@ function PlansTab() {
                     <span className="mono block text-[11.5px] text-subtle">{p.code}</span>
                   </TD>
                   <TD><span className="text-muted text-[13px]">{p.band_min_users}–{p.band_max_users}</span></TD>
-                  <TD align="right">{money(p.price_monthly_minor)}</TD>
-                  <TD align="right">{money(p.price_yearly_minor)}</TD>
+                  <TD align="right">{money(p.price_monthly_minor)} /employee</TD>
+                  <TD align="right">{money(p.price_yearly_minor)} /employee</TD>
                 </TR>
               ))}
             </tbody>

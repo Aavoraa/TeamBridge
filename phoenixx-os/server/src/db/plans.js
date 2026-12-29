@@ -14,8 +14,8 @@ export async function seedPlans() {
 
   const plans = [
     {
-      code: 'starter', name: 'Starter', band_max_users: 15,
-      monthly: rupees(7_999), yearly: rupees(79_990), addon: rupees(499),
+      code: 'starter', name: 'Starter', band_max_users: 100_000,
+      monthly: rupees(49), yearly: rupees(41 * 12), addon: 0,
       features: {
         action_items: true, deadline_engine: true, crm: true, proposals: true, invoicing: true,
         hr: true, sop: true, reports: true, dashboard: true,
@@ -25,8 +25,8 @@ export async function seedPlans() {
       limits: { clients: 50, storage_mb: 5_000, wa_credits: 1_000 },
     },
     {
-      code: 'growth', name: 'Growth', band_min_users: 16, band_max_users: 30,
-      monthly: rupees(13_999), yearly: rupees(139_990), addon: rupees(449),
+      code: 'growth', name: 'Growth', band_max_users: 100_000,
+      monthly: rupees(79), yearly: rupees(66 * 12), addon: 0,
       features: {
         action_items: true, deadline_engine: true, crm: true, proposals: true, invoicing: true,
         hr: true, sop: true, reports: true, dashboard: true,
@@ -36,8 +36,8 @@ export async function seedPlans() {
       limits: { clients: 200, storage_mb: 20_000, wa_credits: 5_000 },
     },
     {
-      code: 'scale', name: 'Scale', band_min_users: 31, band_max_users: 50,
-      monthly: rupees(22_999), yearly: rupees(229_990), addon: rupees(399),
+      code: 'business', name: 'Business', band_max_users: 100_000,
+      monthly: rupees(119), yearly: rupees(99 * 12), addon: 0,
       features: {
         action_items: true, deadline_engine: true, crm: true, proposals: true, invoicing: true,
         hr: true, sop: true, reports: true, dashboard: true,

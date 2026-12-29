@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { get, all } from '../db/index.js';
 import { ApiError, unauthorized, forbidden } from '../lib/http.js';
 import { ROLE_SCOPE } from './rbac.js';
+import { trialExpired } from '../lib/billing.js';
 
 export function signAccessToken(user) {
   // AR1: the token carries tenant_id + role; every query is filtered by tenant.
@@ -86,12 +87,26 @@ export async function authenticate(req, _res, next) {
       [user.tenant_id],
     );
     req.subscription = sub || null;
+    // A workspace with a payment mandate may have as many people as it pays for, trial
+    // included. A replacement waiting to start with fewer seats already caps it.
+    if (sub?.gateway === 'razorpay') {
+      const next = await get(
+        "SELECT MIN(seats) AS n FROM gateway_subscriptions WHERE tenant_id = ? AND status = 'authenticated' AND superseded = 0 AND id != ?",
+        [user.tenant_id, sub.gateway_ref || ''],
+      );
+      sub.band_max_users = Math.min(Number(sub.seats), Number(next?.n || sub.seats));
+    }
 
     // S5: suspended tenants are read-only.
-    const readOnly = sub && ['suspended', 'cancelled'].includes(sub.status);
+    const expired = trialExpired(sub);
+    // Billing stays writable, or a lapsed workspace could never pay.
+    // Removing people stays possible too, or a smaller team could not be paid for.
+    const removing = req.method === 'DELETE' && req.path.startsWith('/users/') && !sub?.admin_hold;
+    const readOnly = sub && (expired || ['suspended', 'cancelled'].includes(sub.status))
+      && !req.path.startsWith('/billing/') && !removing;
     if (readOnly && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       return next(new ApiError(402, 'subscription_read_only',
-        `Subscription is ${sub.status}. The workspace is read-only until billing is restored.`));
+        `${expired ? 'The free trial has ended' : `Subscription is ${sub.status}`}. The workspace is read-only until billing is restored.`));
     }
   }
 

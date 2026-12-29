@@ -86,7 +86,7 @@ export default function App() {
       <Route path="/join/:token" element={<JoinWorkspace />} />
       <Route path="/recover" element={<Recover />} />
       <Route path="/login" element={loading ? <FullPageSpinner /> : user ? <Navigate to="/" replace /> : <Login />} />
-      <Route path="/signup" element={loading ? <FullPageSpinner /> : user ? <Navigate to="/" replace /> : <Signup />} />
+      <Route path="/signup" element={loading ? <FullPageSpinner /> : user ? <Navigate to={window.location.search.includes('intent=subscribe') ? `/billing${window.location.search}` : '/'} replace /> : <Signup />} />
 
       {/* --------------------------------------------------- mobile V2 */}
       {/* Browsable at /m on any device, which is how it is tested without one. */}

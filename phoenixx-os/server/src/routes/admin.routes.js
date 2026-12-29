@@ -1,3 +1,4 @@
+import { openMandates, cancelMandate } from '../services/subscriptionSync.js';
 import { filterSeq } from '../lib/util.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -24,8 +25,10 @@ router.get('/metrics', async (req, res) => {
   );
 
   const active = subs.filter((s) => s.status === 'active');
-  const mrr = active.reduce((a, s) => a + (s.billing_cycle === 'yearly'
-    ? Math.round(s.price_yearly_minor / 12) : s.price_monthly_minor), 0);
+  // Prices are per employee.
+  const monthlyValue = (s) => Math.max(1, Number(s.seats)) * (s.billing_cycle === 'yearly'
+    ? Math.round(s.price_yearly_minor / 12) : Number(s.price_monthly_minor));
+  const mrr = active.reduce((a, s) => a + monthlyValue(s), 0);
 
   const byPlan = {};
   for (const s of subs) {
@@ -33,8 +36,7 @@ router.get('/metrics', async (req, res) => {
     byPlan[s.plan_code].total++;
     if (s.status === 'active') {
       byPlan[s.plan_code].active++;
-      byPlan[s.plan_code].mrr_minor += s.billing_cycle === 'yearly'
-        ? Math.round(s.price_yearly_minor / 12) : s.price_monthly_minor;
+      byPlan[s.plan_code].mrr_minor += monthlyValue(s);
     }
     if (s.status === 'trial') byPlan[s.plan_code].trial++;
   }
@@ -157,6 +159,15 @@ router.post('/tenants/:id/status', async (req, res) => {
   if (status !== 'active') {
     await run("UPDATE subscriptions SET status = ?, updated_at = ? WHERE tenant_id = ?",
       [status === 'suspended' ? 'suspended' : 'cancelled', nowIso(), tenant.id]);
+  }
+
+  await run('UPDATE subscriptions SET admin_hold = ? WHERE tenant_id = ?', [status === 'active' ? 0 : 1, tenant.id]);
+  if (status !== 'active') {
+    // Stop charging them. Anything that fails here is retried by the billing reconcile job.
+    for (const m of await openMandates(tenant.id)) {
+      await run('UPDATE gateway_subscriptions SET superseded = 1 WHERE id = ?', [m.id]);
+      await cancelMandate(m.id).catch((err) => console.error(JSON.stringify({ t: nowIso(), msg: 'could not cancel mandate', id: m.id, error: err.message })));
+    }
   }
 
   await audit(req, { entity: 'tenant', entityId: tenant.id, action: 'update', before: { status: tenant.status }, after: { status, reason } });

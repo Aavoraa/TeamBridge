@@ -186,6 +186,8 @@ export async function dropAll() {
  * the whole migration.
  */
 const ADDED_INDEXES = [
+  // One invoice per Razorpay payment, however often its webhook arrives.
+  ['subscription_invoices', 'gateway_payment_id', 'CREATE UNIQUE INDEX IF NOT EXISTS ux_subinv_payment ON subscription_invoices(gateway_payment_id)'],
   // Overdue is asked of the instant now, on every list, counter and My Day.
   ['action_items', 'due_at', 'CREATE INDEX IF NOT EXISTS ix_ai_due_at ON action_items(tenant_id, status, due_at)'],
   // HR's queue of late arrivals waiting on a ruling.
@@ -213,6 +215,10 @@ const ADDED_INDEXES = [
  * column without one.
  */
 const ADDED_COLUMNS = [
+  // The Razorpay payment behind each renewal invoice.
+  ['subscription_invoices', 'gateway_payment_id', 'TEXT'],
+  // Set when the platform suspends a workspace, so no payment can lift it.
+  ['subscriptions', 'admin_hold', 'INTEGER NOT NULL DEFAULT 0'],
   // Manual card order inside a pipeline stage (Kanban board drag-and-drop).
   // REAL, not INTEGER: positions are assigned as the midpoint between the two
   // neighbours, so a reorder touches one row instead of renumbering the column.
@@ -425,6 +431,19 @@ const ONE_TIME = [
       DELETE FROM todo_submissions;
       DELETE FROM notifications WHERE event_key LIKE 'todo.%';
     `);
+  }],
+  // Plans moved from a flat price per user band to a price per employee
+  // (the landing page's prices). A yearly price is twelve discounted months.
+  ['2026-12-29-per-employee-pricing', async () => {
+    if (!tableExists('plans')) return;
+    const prices = [['starter', 'starter', 'Starter', 49, 41], ['growth', 'growth', 'Growth', 79, 66], ['scale', 'business', 'Business', 119, 99]];
+    for (const [from, code, name, monthly, yearly] of prices) {
+      await run(
+        `UPDATE plans SET code = ?, name = ?, band_min_users = 1, band_max_users = 100000,
+           price_monthly_minor = ?, price_yearly_minor = ?, addon_user_monthly_minor = 0 WHERE code = ?`,
+        [code, name, monthly * 100, yearly * 12 * 100, from],
+      );
+    }
   }],
 ];
 

@@ -148,7 +148,7 @@ export const openapi = {
 
     '/auth/signup': {
       post: {
-        tags: ['Auth'], summary: 'Create a tenant with a 14-day trial (S7)', security: [],
+        tags: ['Auth'], summary: 'Create a tenant with a 7-day trial (S7)', security: [],
         requestBody: {
           required: true,
           content: {
@@ -163,7 +163,7 @@ export const openapi = {
                   password: { type: 'string', minLength: 8 },
                   phone: { type: 'string' },
                   city: { type: 'string' },
-                  plan_code: { type: 'string', enum: ['starter', 'growth', 'scale'] },
+                  plan_code: { type: 'string', enum: ['starter', 'growth', 'business'] },
                 },
               },
             },

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, ArrowLeft, Check } from 'lucide-react';
 import { useAuth } from '../lib/auth';
@@ -20,12 +20,15 @@ import {
 export default function Signup() {
   const { signUp } = useAuth();
   const navigate = useNavigate();
+  // The website's pricing buttons pass the visitor's choice: ?plan=&billing=&employees=&intent=
+  const [query] = useSearchParams();
+  const asked = query.get('plan');
 
   const [step, setStep] = useState(0);
   const [form, setForm] = useState({
     agency_name: '', city: 'Coimbatore',
     owner_name: '', email: '', phone: '', password: '',
-    plan_code: 'growth' as 'starter' | 'growth' | 'scale',
+    plan_code: (asked === 'starter' || asked === 'business' ? asked : 'growth') as 'starter' | 'growth' | 'business',
   });
   const [security, setSecurity] = useState<SecurityQuestionValue>(EMPTY_SECURITY_QUESTION);
   const [error, setError] = useState('');
@@ -67,7 +70,8 @@ export default function Signup() {
         security_question: security.question.trim(),
         security_answer: security.answer.trim(),
       });
-      navigate('/', { replace: true });
+      // Someone who chose "Subscribe" goes straight on to payment.
+      navigate(query.get('intent') === 'subscribe' ? `/billing?${query}` : '/', { replace: true });
     } catch (err: any) {
       if (err instanceof ApiError) {
         setFieldErrors(err.fieldErrors);
@@ -168,8 +172,8 @@ export default function Signup() {
                 <div>
                   <h1 className="text-[20px] font-semibold text-ink">Pick a starting plan</h1>
                   <p className="mt-1 text-[13.5px] text-subtle">
-                    Fourteen days free, no card needed. Flat rate by team size — every plan has
-                    unlimited users within its band.
+                    Seven days free, no card needed. Priced per employee, from 10 employees,
+                    plus 18% GST.
                   </p>
                 </div>
                 <div className="space-y-2.5">
@@ -182,12 +186,11 @@ export default function Signup() {
                       <div className="flex items-baseline justify-between gap-3">
                         <span className="font-semibold text-ink">{p.name}</span>
                         <span className="text-ink font-semibold tabular">
-                          {money(p.price_monthly_minor)}<span className="text-subtle font-normal text-[13px]">/mo</span>
+                          {money(query.get('billing') === 'yearly' ? p.price_yearly_minor : p.price_monthly_minor)}<span className="text-subtle font-normal text-[13px]"> per employee/{query.get('billing') === 'yearly' ? 'year' : 'mo'}</span>
                         </span>
                       </div>
                       <p className="mt-0.5 text-[13px] text-subtle">
-                        {p.band_min_users === 1 ? `Up to ${p.band_max_users}` : `${p.band_min_users}–${p.band_max_users}`} users
-                        {p.limits.clients ? ` · ${p.limits.clients} clients` : ' · unlimited clients'}
+                        {p.limits.clients ? `${p.limits.clients} clients` : 'Unlimited clients'}
                         {p.features.client_portal ? ' · client portal' : ''}
                         {p.features.api_access ? ' · API access' : ''}
                       </p>

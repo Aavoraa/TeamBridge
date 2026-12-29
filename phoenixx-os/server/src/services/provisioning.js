@@ -3,6 +3,7 @@ import { get, run } from '../db/index.js';
 import { uuid, nowIso, slugify, addDays, monthIso } from '../lib/util.js';
 import { ensureBroadcastChannel } from './chat.js';
 import { conflict } from '../lib/http.js';
+import { TRIAL_DAYS } from '../lib/billing.js';
 
 /**
  * S7/S8 - tenant self-signup and seed content.
@@ -397,7 +398,7 @@ export async function seedTenantContent(tenantId, { ownerId = null } = {}) {
 /** S7 - the self-signup wizard's first step: tenant + owner + trial. */
 export async function provisionTenant({
   agencyName, ownerName, ownerEmail, password, phone = null, city = 'Coimbatore',
-  planCode = 'growth', trialDays = 14, seed = true, slug: slugOverride = null,
+  planCode = 'growth', trialDays = TRIAL_DAYS, seed = true, slug: slugOverride = null,
 }) {
   const slug = slugOverride || slugify(agencyName);
   if (await get('SELECT id FROM tenants WHERE slug = ?', [slug])) {

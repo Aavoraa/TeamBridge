@@ -33,7 +33,7 @@ const signupSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters'),
   phone: z.string().optional(),
   city: z.string().optional(),
-  plan_code: z.enum(['starter', 'growth', 'scale']).optional(),
+  plan_code: z.enum(['starter', 'growth', 'business']).optional(),
   // Optional on the API so an existing integration keeps working; the signup
   // form asks for both, because an owner locked out of the workspace they just
   // created has nobody above them to reset it.
@@ -104,7 +104,7 @@ async function issueSession(res, user, req) {
 }
 
 // ------------------------------------------------------------------- signup
-// S7: tenant self-signup wizard, 14-day trial, no card.
+// S7: tenant self-signup wizard, 7-day trial, no card.
 router.post('/signup', rateLimit({ max: 10, windowMs: 60 * 60_000 }), async (req, res) => {
   const body = validate(signupSchema, req.body);
   const { tenantId, ownerId } = await provisionTenant({

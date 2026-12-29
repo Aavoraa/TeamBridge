@@ -116,6 +116,33 @@ CREATE TABLE IF NOT EXISTS subscription_invoices (
   created_at TEXT NOT NULL
 );
 
+-- Razorpay plans created so far, one per account, plan, period and price.
+CREATE TABLE IF NOT EXISTS gateway_plans (
+  key TEXT PRIMARY KEY,
+  remote_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- Every Razorpay subscription we asked for, and what it buys once paid.
+CREATE TABLE IF NOT EXISTS gateway_subscriptions (
+  id TEXT PRIMARY KEY,                     -- Razorpay sub_...
+  tenant_id TEXT NOT NULL REFERENCES tenants(id),
+  subscription_id TEXT NOT NULL REFERENCES subscriptions(id),
+  plan_id TEXT NOT NULL REFERENCES plans(id),
+  billing_cycle TEXT NOT NULL,
+  seats INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  superseded INTEGER NOT NULL DEFAULT 0,   -- replaced by a newer one; never re-applied
+  created_at TEXT NOT NULL
+);
+
+-- Webhook events already handled.
+CREATE TABLE IF NOT EXISTS gateway_events (
+  id TEXT PRIMARY KEY,
+  event TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tenant_feature_flags (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL REFERENCES tenants(id),

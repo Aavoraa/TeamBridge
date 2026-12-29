@@ -308,7 +308,7 @@ joinAdminRouter.post('/requests/:id/approve', async (req, res) => {
   if (bandMax && seatCount >= bandMax && req.query.allow_addon === 'true' && req.auth.role !== 'owner') {
     throw forbidden(`The plan's ${bandMax} users are all taken. Adding a paid seat is the workspace owner's decision - ask them to approve this one.`);
   }
-  if (bandMax && seatCount >= bandMax && req.query.allow_addon !== 'true') {
+  if (bandMax && seatCount >= bandMax && (req.query.allow_addon !== 'true' || req.subscription.gateway === 'razorpay')) {
     throw badRequest(
       `The ${req.subscription.plan_name} plan covers up to ${bandMax} users and you have ${seatCount}. Upgrade, or re-send with ?allow_addon=true to add a per-user add-on seat.`,
     );

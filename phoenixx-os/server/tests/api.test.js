@@ -458,7 +458,7 @@ describe('billing', () => {
     const yearly = (await api.post('/billing/subscription/quote', { plan_code: 'growth', billing_cycle: 'yearly' }, { token: alphaToken })).body.data;
 
     assert.ok(yearly.total_minor > monthly.total_minor);
-    assert.ok(yearly.base_minor < monthly.base_minor * 12, 'the annual plan is discounted against paying monthly');
+    assert.ok(yearly.taxable_minor < monthly.taxable_minor * 12, 'the annual plan is discounted against paying monthly');
   });
 
   test('an invalid coupon is rejected rather than silently ignored', async () => {

@@ -37,7 +37,7 @@ const schema = z.object({
     city: z.string().trim().max(80).optional().nullable(),
     timezone: z.string().trim().default('Asia/Kolkata'),
     currency: z.string().trim().length(3).default('INR'),
-    plan: z.enum(['starter', 'growth', 'scale']).default('scale'),
+    plan: z.enum(['starter', 'growth', 'business']).default('business'),
   }),
   owner: person,
   users: z.array(person.extend({
@@ -96,7 +96,7 @@ const { tenantId, ownerId } = await provisionTenant({
 await tx(async () => {
   await run('UPDATE tenants SET timezone = ?, currency = ?, updated_at = ? WHERE id = ?',
     [team.workspace.timezone, team.workspace.currency, ts, tenantId]);
-  // Your own company's workspace: an active plan, not a 14-day trial.
+  // Your own company's workspace: an active plan, not a free trial.
   const plan = await get('SELECT id FROM plans WHERE code = ?', [team.workspace.plan]);
   await run(
     `UPDATE subscriptions SET plan_id = ?, status = 'active', seats = ?, trial_ends_at = NULL,

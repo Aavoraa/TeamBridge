@@ -5,6 +5,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { config } from './config.js';
 import { init } from './db/index.js';
+import { razorpayConfigured } from './services/razorpay.js';
 import { api } from './routes/index.js';
 import { requestLog, notFoundHandler, errorHandler } from './middleware/common.js';
 
@@ -39,6 +40,8 @@ export function externalSources(cfg = config) {
 
 export async function createApp({ migrateOnBoot = true } = {}) {
   const ext = externalSources();
+  // Razorpay Checkout: its script, the calls it makes and the frame it opens.
+  const pay = razorpayConfigured();
   if (migrateOnBoot) await init();
 
   const app = express();
@@ -53,7 +56,8 @@ export async function createApp({ migrateOnBoot = true } = {}) {
     contentSecurityPolicy: config.serveWeb ? {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        scriptSrc: ["'self'", ...(pay ? ['https://checkout.razorpay.com'] : [])],
+        frameSrc: ["'self'", 'blob:', ...(pay ? ['https://api.razorpay.com', 'https://checkout.razorpay.com'] : [])],
         // React inline style props and the chart library both set element styles;
         // the two font families are loaded from Google Fonts by index.html.
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
@@ -61,7 +65,8 @@ export async function createApp({ migrateOnBoot = true } = {}) {
         fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
         // Same-origin XHR and the chat SSE stream; blob: for generated PDFs;
         // the LiveKit video service; recordings fetched from the bucket.
-        connectSrc: ["'self'", 'blob:', ...ext.live, ...ext.media],
+        connectSrc: ["'self'", 'blob:', ...ext.live, ...ext.media,
+          ...(pay ? ['https://api.razorpay.com', 'https://lumberjack.razorpay.com'] : [])],
         // Meeting video/audio arrive as MediaStreams (no URL); recordings play from S3.
         mediaSrc: ["'self'", 'blob:', 'data:', ...ext.media],
         // livekit-client runs small helpers (audio processing) in blob: workers.
@@ -85,7 +90,11 @@ export async function createApp({ migrateOnBoot = true } = {}) {
   }));
 
   // Base64 attachment uploads need headroom beyond the 100kb default.
-  app.use(express.json({ limit: '25mb' }));
+  app.use(express.json({
+    limit: '25mb',
+    // Razorpay signs the exact bytes it sends, so keep them for that one route.
+    verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/v1/billing/webhook')) req.rawBody = buf; },
+  }));
   app.use(express.urlencoded({ extended: true }));
   app.use(requestLog);
 

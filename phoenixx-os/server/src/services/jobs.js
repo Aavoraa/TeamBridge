@@ -1,3 +1,4 @@
+import { reconcileBilling } from './subscriptionSync.js';
 import { get, all, run, tx } from '../db/index.js';
 import {
   uuid, nowIso, todayIso, monthIso, addDays, addMonths, startOfMonth, endOfMonth, pct, round1,
@@ -623,6 +624,7 @@ export const monthlyClose = record('close.monthly', async () => {
 
 // ------------------------------------------------------------------ scheduler
 const JOBS = [
+  { key: 'billing.reconcile', everyMin: 60, fn: reconcileBilling },
   { key: 'deadlines.ladder', everyMin: 15, fn: () => runDeadlineLadder() },
   { key: 'invoices.deadlines', everyMin: 60, fn: syncInvoiceDeadlines },
   { key: 'crm.follow_ups', everyMin: 60, fn: syncFollowUps },
